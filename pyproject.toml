@@ -1,0 +1,144 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "quickstart-pytorch"
+version = "1.1.6"
+description = "Federated Learning with PyTorch and Flower (Quickstart Example)"
+license = {file = "LICENSE"}
+dependencies = [
+    "flwr[simulation]>=1.28.0",
+    "flwr-datasets[vision]>=0.6.0",
+    "torch==2.10.0",
+    "torchvision==0.25.0",
+    "datasets==4.8.4",
+    "pycares>=4.11.0,<5.0.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["."]
+
+[tool.flwr.app]
+fab-format-version = 1
+flwr-version-target = "1.31.0"
+
+[tool.flwr.app.components]
+serverapp = "pytorchexample.server_app:app"
+clientapp = "pytorchexample.client_app:app"
+
+[tool.flwr.app.config]
+# Training
+num-server-rounds = 50
+fraction-evaluate = 1.0
+local-epochs = 1
+learning-rate = 0.01
+weight-decay = 0.0005
+lr-scheduler = "cosine"   # cosine LR during pretraining (locked baseline)
+lr-min = 0.0001
+lr-milestones = ""
+lr-factor = 0.1
+batch-size = 64
+save-model = false
+results-dir = "results"
+
+# Reproducibility: one global seed controls dataset shuffling, Dirichlet
+# partitioning, and the watermark projection key. Sweep seeds {0,1,2} for the
+# 3-repetition baseline.
+seed = 42
+
+# Model & dataset
+model-name = "resnet18"             # "resnet18" | "vgg16"
+num-classes = 10
+dataset-name = "uoft-cs/cifar10"    # HuggingFace dataset identifier
+
+# Watermark
+watermark-type = "uchida"
+watermark-message = "uchida"
+# 128-bit default: redundant bits flatten run-to-run variance of extracted BER
+watermark-num-bits = 128
+watermark-layer = "backbone.fc.weight"  # ResNet-18 FC layer (VGG-16: "classifier.6.weight")
+# Multi-layer embedding (Pillar B Part 2): comma-separated parameter names. Empty
+# -> single-layer (watermark-layer). Aggregate BER = max across layers.
+watermark-layers = ""
+watermark-lambda = 0.01
+# Detection statistic: "hard" = bit-error-rate (quantized at 1/num_bits);
+# "continuous" = normalized projection margin ||P·W - b_target|| / ||b_target||.
+ber-metric = "hard"
+
+# Server pretraining — absolute sample count from CIFAR-10 training set (50k total)
+server-private-samples = 5000
+pretrain-epochs = 50
+# Skip federated rounds after pretraining (writes only the pretrain CSV)
+pretrain-only = false
+
+# Data partitioning
+partition-type = "iid"
+partition-alpha = 0.5
+# Max samples per client (from the pool remaining after server's private slice)
+client-samples = 4000
+
+# Early stopping (0 = disabled)
+early-stopping-patience = 0
+early-stopping-delta = 0.001
+
+# Attacker
+attacker-type = "none"
+attacker-fraction = 0.0
+max-trusted-ber = 1.0
+
+# Defense routing. Available methods:
+#   "none"         -> plain FedAvg (no defense)
+#   "mad"          -> watermark BER dynamic threshold median + alpha*MAD (default)
+#   "fixed"        -> watermark BER fixed threshold (max-trusted-ber)
+#   "fltrust"      -> FLTrust (server-root cosine-trust aggregation)
+#   "krum"         -> Multi-Krum
+#   "trimmed-mean" -> coordinate-wise trimmed mean
+#   "median"       -> coordinate-wise median
+defense-method = "mad"
+# Multiplier for the MAD-based dynamic threshold (Threshold = Median + alpha*MAD)
+mad-alpha = 4.0
+
+# Distance/statistical defense params:
+#   krum-m   : number of clients Multi-Krum averages (<=0 -> auto n - f - 2)
+#   trim-ratio : fraction of clients trimmed per side (<0 -> auto from attacker-fraction)
+krum-m = -1
+trim-ratio = -1.0
+
+# FLTrust params (used when defense-method = "fltrust"):
+#   fltrust-server-samples : size of the server's clean root dataset (per round)
+#   fltrust-server-epochs  : epochs the server trains on its root set each round
+fltrust-server-samples = 500
+fltrust-server-epochs = 1
+
+# Attack-specific params (active based on attacker-type):
+#   noise:       attacker-noise-scale
+#   sign_flip:   sign-flip-scale
+#   label_flip:  label-flip-source, label-flip-target, label-flip-scale
+attacker-noise-scale = 1.0
+sign-flip-scale = 1.0
+label-flip-source = 9
+label-flip-target = 2
+label-flip-scale = 1.0
+
+# Pillar C — BadNets trigger backdoor.
+#   badnets-target       : relabeled target class
+#   badnets-trigger-size : square trigger side length (pixels)
+#   badnets-trigger-value: trigger pixel value in normalized [-1,1] space (1.0 = white)
+#   badnets-trigger-pos  : "bottom-right" | "top-left" | "center"
+#   badnets-poison-frac  : fraction of attacker images poisoned
+#   badnets-scale        : residual scaling (1.0 = stealthy, ~10 = model replacement)
+badnets-target = 0
+badnets-trigger-size = 4
+badnets-trigger-value = 1.0
+badnets-trigger-pos = "bottom-right"
+badnets-poison-frac = 0.5
+badnets-scale = 1.0
+# Constrain-and-scale: when > 0, clip the scaled update's L2 norm to this multiple
+# of the raw update norm (benign-magnitude ball). 0 = disabled.
+badnets-constrain = 0.0
+
+# Pillar B — Kerckhoffs-aware freeze-FC attacker. Comma-separated parameter
+# names kept at their initial (watermarked) state; every other layer is
+# sign-flipped. Empty -> freeze the single watermark-layer.
+frozen-layers = ""
